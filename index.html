@@ -254,6 +254,44 @@
   .dot.ai{background:var(--accent-ai);}
   .dot.rep{background:var(--accent-rep);}
   footer .asof{font-weight:700; color:var(--ink);}
+
+  /* ---------------- 인쇄용 결과지 ---------------- */
+  #printSheet{display:none;}
+  @page{size:A4 landscape; margin:12mm 11mm;}
+  @media print{
+    :root{color-scheme:light;}
+    html, body{background:#fff !important; color:#000; padding:0;}
+    body > .wrap{display:none !important;}
+    #printSheet{display:block;}
+  }
+  .ps{font-family:"Noto Sans KR","Malgun Gothic",sans-serif; color:#000; font-size:9.5pt; line-height:1.5;
+      -webkit-print-color-adjust:exact; print-color-adjust:exact;}
+  .ps-head{display:flex; justify-content:space-between; align-items:flex-end; gap:16px;
+      border-bottom:2px solid #000; padding-bottom:6px; margin-bottom:10px;}
+  .ps-head h1{font-family:"Noto Sans KR","Malgun Gothic",sans-serif; font-size:16pt; font-weight:700; margin:0; color:#000;}
+  .ps-meta{font-size:9pt; text-align:right; line-height:1.6;}
+  .ps-meta b{font-weight:700;}
+  .ps-summary{display:flex; gap:0; border:1px solid #555; margin-bottom:10px;}
+  .ps-summary div{flex:1; padding:5px 10px; border-right:1px solid #bbb;}
+  .ps-summary div:last-child{border-right:none;}
+  .ps-summary span{display:block; font-size:8pt; color:#444;}
+  .ps-summary strong{font-size:12pt; font-variant-numeric:tabular-nums;}
+  .ps h2{font-size:10.5pt; margin:12px 0 5px; font-weight:700;}
+  .ps table{width:100%; min-width:0; border-collapse:collapse; font-variant-numeric:tabular-nums; page-break-inside:auto;}
+  .ps th, .ps td{border:1px solid #888; padding:3px 6px; font-size:9pt; white-space:nowrap; text-align:right;}
+  .ps th{background:#eee; font-weight:700; text-align:center;}
+  .ps th.ei{background:#e3ebf2;} .ps th.ai{background:#f3e7dc;}
+  .ps td.l{text-align:left;} .ps td.c{text-align:center;}
+  .ps td.note{text-align:left; font-size:8pt; white-space:normal;}
+  .ps tr{page-break-inside:avoid;}
+  .ps tbody tr, .ps tbody tr:nth-child(even){background:#fff;}
+  .ps tbody td{color:#000; font-size:9pt; padding:3px 6px; border-bottom:1px solid #888;}
+  .ps thead{display:table-header-group;}
+  .ps tfoot td{font-weight:700; background:#f2f2f2;}
+  .ps .strong{font-weight:700;}
+  .ps-basis{border:1px solid #888; padding:6px 10px; font-size:8.5pt; line-height:1.7;}
+  .ps-basis b{font-weight:700;}
+  .ps-foot{margin-top:10px; font-size:8pt; color:#333; line-height:1.6;}
 </style>
 </head>
 <body>
@@ -281,6 +319,7 @@
     <span class="spacer"></span>
     <span class="copy-msg" id="copyMsg">표가 복사되었습니다 — 엑셀에 붙여넣으세요</span>
     <button id="copyBtn">결과표 복사</button>
+    <button id="printBtn" title="결과표와 강사별 계산 내역을 A4 가로로 인쇄합니다. 인쇄 창에서 'PDF로 저장'을 고르면 파일로 저장됩니다.">인쇄 · PDF</button>
   </div>
 
   <div class="table-shell">
@@ -368,6 +407,8 @@
     <div>이 계산기는 참고용이며, 실제 부과 금액은 신고 내용에 따라 달라질 수 있습니다.</div>
   </footer>
 </div>
+
+<div id="printSheet" aria-hidden="true"></div>
 
 <script>
 (function(){
@@ -738,6 +779,7 @@
 
     renderExplain(first, periodKey);
     saveRows();
+    buildPrintSheet();
   }
 
   function renderExplain(first, periodKey){
@@ -756,6 +798,117 @@
     lines.push("[산재보험] 필요경비 " + won(ai.necessaryExpenses) + "원 → 월보수액 " + won(ai.base) + "원 → " + (ai.employeeShare > 0 ? ("강사 " + won(ai.employeeShare) + "원 · 사업주 " + won(ai.employerShare) + "원 (1/2씩)") : ("사업주 전액 " + won(ai.employerShare) + "원")));
     el.innerHTML = lines.join("<br>");
   }
+
+  // ---------------- 인쇄용 결과지 ----------------
+  function esc(t){
+    return String(t).replace(/[&<>"']/g, function(c){
+      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+    });
+  }
+  function pct(x){ return (Math.round(x * 1000) / 10) + "%"; }
+
+  function buildPrintSheet(){
+    var periodKey = periodSelect.value;
+    var p = PERIODS.filter(function(x){return x.key === periodKey;})[0];
+    var ecfg = EI[periodKey], acfg = AI[periodKey];
+    var people = [];
+    Array.prototype.forEach.call(rowsBody.querySelectorAll("tr"), function(tr){
+      var income = parseNum(tr.querySelector(".f-income").value);
+      if (!income) return;
+      people.push({name: tr.querySelector(".f-name").value.trim() || "(이름 미입력)", income: income, r: calcPerson(income, periodKey)});
+    });
+
+    var kst = new Date(Date.now() + 9 * 3600 * 1000);
+    var today = kst.getUTCFullYear() + ". " + (kst.getUTCMonth() + 1) + ". " + kst.getUTCDate() + ".";
+    var t = {income:0, ei:0, eiSalary:0, aiSalary:0, eiE:0, eiR:0, aiE:0, aiR:0, emp:0, er:0, grand:0}, excludedCount = 0;
+    people.forEach(function(x){
+      var r = x.r;
+      t.income += x.income; t.eiSalary += r.ei.monthlySalary; t.aiSalary += r.ai.base;
+      t.eiE += r.ei.employeeCost; t.eiR += r.ei.employerCost; t.aiE += r.ai.employeeShare; t.aiR += r.ai.employerShare;
+      t.emp += r.employeeTotal; t.er += r.employerTotal; t.grand += r.grandTotal;
+      if (r.ei.excluded) excludedCount++;
+    });
+    var splitSalary = people.some(function(x){ return x.r.ei.monthlySalary !== x.r.ai.base; });
+
+    function salaryCell(ei, ai){
+      return ei === ai ? won(ei) : ("고용 " + won(ei) + "<br>산재 " + won(ai));
+    }
+    function note(r){
+      if (r.ei.excluded) return "고용 적용 제외(월보수액 80만 원 미만)";
+      if (r.ei.basis !== r.ei.monthlySalary) return "고용: 133만 원 기준 산정";
+      if (r.ei.employeeCost === ecfg.cap) return "고용: 상한액 적용";
+      return "";
+    }
+
+    var h = [];
+    h.push('<div class="ps">');
+    h.push('<div class="ps-head"><h1>방과후강사 고용·산재보험료 계산 결과</h1>' +
+      '<div class="ps-meta">적용 기간 <b>' + esc(p.label) + '</b><br>출력일 ' + today + ' · 대상 ' + people.length + '명' +
+      (excludedCount ? ' (고용 적용 제외 ' + excludedCount + '명)' : '') + '</div></div>');
+
+    h.push('<div class="ps-summary">' +
+      '<div><span>월 지급액 합계</span><strong>' + won(t.income) + '원</strong></div>' +
+      '<div><span>강사 부담 합계(원천공제)</span><strong>' + won(t.emp) + '원</strong></div>' +
+      '<div><span>사업주 부담 합계</span><strong>' + won(t.er) + '원</strong></div>' +
+      '<div><span>월 보험료 총액</span><strong>' + won(t.grand) + '원</strong></div></div>');
+
+    h.push('<h2>1. 강사별 보험료</h2>');
+    h.push('<table><thead><tr>' +
+      '<th rowspan="2">번호</th><th rowspan="2">이름</th><th rowspan="2">월 지급액</th><th rowspan="2">월보수액<br>(신고용)</th>' +
+      '<th class="ei" colspan="2">고용보험</th><th class="ai" colspan="2">산재보험</th>' +
+      '<th rowspan="2">강사 부담<br>합계</th><th rowspan="2">사업주 부담<br>합계</th><th rowspan="2">총액</th><th rowspan="2">비고</th></tr>' +
+      '<tr><th class="ei">강사</th><th class="ei">사업주</th><th class="ai">강사</th><th class="ai">사업주</th></tr></thead><tbody>');
+    if (!people.length) h.push('<tr><td class="c" colspan="12">월 지급액을 입력한 강사가 없습니다.</td></tr>');
+    people.forEach(function(x, i){
+      var r = x.r;
+      h.push('<tr><td class="c">' + (i + 1) + '</td><td class="l">' + esc(x.name) + '</td><td>' + won(x.income) + '</td>' +
+        '<td>' + salaryCell(r.ei.monthlySalary, r.ai.base) + '</td>' +
+        '<td>' + won(r.ei.employeeCost) + '</td><td>' + won(r.ei.employerCost) + '</td>' +
+        '<td>' + won(r.ai.employeeShare) + '</td><td>' + won(r.ai.employerShare) + '</td>' +
+        '<td>' + won(r.employeeTotal) + '</td><td>' + won(r.employerTotal) + '</td><td class="strong">' + won(r.grandTotal) + '</td>' +
+        '<td class="note">' + note(r) + '</td></tr>');
+    });
+    h.push('</tbody><tfoot><tr><td class="c" colspan="2">합계</td><td>' + won(t.income) + '</td><td>' + salaryCell(t.eiSalary, t.aiSalary) + '</td>' +
+      '<td>' + won(t.eiE) + '</td><td>' + won(t.eiR) + '</td><td>' + won(t.aiE) + '</td><td>' + won(t.aiR) + '</td>' +
+      '<td>' + won(t.emp) + '</td><td>' + won(t.er) + '</td><td>' + won(t.grand) + '</td><td></td></tr></tfoot></table>');
+
+    h.push('<h2>2. 강사별 산정 내역</h2>');
+    h.push('<table><thead><tr><th rowspan="2">번호</th><th rowspan="2">이름</th><th rowspan="2">월 지급액</th>' +
+      '<th class="ei" colspan="4">고용보험 (공제율 ' + pct(ecfg.expenseRate) + ', 요율 각 0.8%)</th>' +
+      '<th class="ai" colspan="4">산재보험 (공제율 ' + (acfg.deductionRateX10 / 10) + '%, 요율 ' + (acfg.jobRatePerMille + acfg.commuteRatePerMille) + '‰' + (acfg.split ? ' ÷ 2' : '') + ')</th></tr>' +
+      '<tr><th class="ei">필요경비</th><th class="ei">월보수액</th><th class="ei">부과 기준액</th><th class="ei">보험료(각)</th>' +
+      '<th class="ai">필요경비</th><th class="ai">월보수액</th><th class="ai">강사</th><th class="ai">사업주</th></tr></thead><tbody>');
+    if (!people.length) h.push('<tr><td class="c" colspan="11">월 지급액을 입력한 강사가 없습니다.</td></tr>');
+    people.forEach(function(x, i){
+      var ei = x.r.ei, ai = x.r.ai;
+      h.push('<tr><td class="c">' + (i + 1) + '</td><td class="l">' + esc(x.name) + '</td><td>' + won(x.income) + '</td>' +
+        '<td>' + won(ei.expense) + '</td><td>' + won(ei.monthlySalary) + '</td>' +
+        '<td>' + (ei.excluded ? '적용 제외' : won(ei.basis)) + '</td><td>' + won(ei.employeeCost) + '</td>' +
+        '<td>' + won(ai.necessaryExpenses) + '</td><td>' + won(ai.base) + '</td>' +
+        '<td>' + won(ai.employeeShare) + '</td><td>' + won(ai.employerShare) + '</td></tr>');
+    });
+    h.push('</tbody></table>');
+
+    h.push('<h2>3. 산정 기준</h2>');
+    h.push('<div class="ps-basis">' +
+      '<b>월보수액</b> = 월 지급액(사업소득) − 필요경비(월 지급액 × 직종 공제율). 방과후 학교강사 공제율: 고용 ' + pct(ecfg.expenseRate) + ' · 산재 ' + (acfg.deductionRateX10 / 10) + '%. 비과세소득은 0원으로 봄.' +
+      (splitSalary ? ' (이 기간은 두 보험의 공제율이 달라 월보수액을 따로 신고)' : '') + '<br>' +
+      '<b>고용보험</b> = 월보수액 × 0.8%(강사·사업주 각각, 10원 미만 절사). 월보수액 80만 원 미만은 적용 제외, 80만~133만 원은 133만 원으로 산정. 월 상한액 각 ' + won(ecfg.cap) + '원.<br>' +
+      '<b>산재보험</b> = 월보수액 × (직종요율 ' + acfg.jobRatePerMille + '‰ + 출퇴근요율 ' + acfg.commuteRatePerMille + '‰)' +
+      (acfg.split ? ' ÷ 2, 강사·사업주 각각 부담(10원 미만 절사).' : ', 사업주 전액 부담(10원 미만 절사).') + '<br>' +
+      '<b>적용 기간</b>은 지급한 달이 아니라 강의(노무 제공)한 달 기준(고용보험료징수법 시행령 제56조의6제1항).' +
+      '</div>');
+    h.push('<div class="ps-foot">근로복지공단 노무제공자 고용·산재보험 모의계산기의 방과후 학교강사 기준으로 계산한 참고 자료이며, 실제 부과 금액은 신고 내용에 따라 달라질 수 있습니다.</div>');
+    h.push('</div>');
+    document.getElementById("printSheet").innerHTML = h.join("");
+  }
+
+  document.getElementById("printBtn").addEventListener("click", function(){
+    buildPrintSheet();
+    window.print();
+  });
+  // 브라우저 메뉴(Ctrl+P)로 인쇄해도 최신 결과로 나오게
+  window.addEventListener("beforeprint", buildPrintSheet);
 
   // ---- 초기 로드 ----
   loadRows().forEach(function(d){ addRow(d); });
