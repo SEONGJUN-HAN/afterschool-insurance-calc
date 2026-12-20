@@ -145,6 +145,7 @@
   select:focus, input:focus, button:focus-visible{
     outline:2px solid var(--focus); outline-offset:1px;
   }
+  .period-note{font-size:11.5px; color:var(--ink-dim); line-height:1.45;}
   #period{font-weight:600; font-size:15px; padding:9px 12px;}
 
   .toolbar{
@@ -270,6 +271,7 @@
     <div class="period-box">
       <label for="period">적용 기간</label>
       <select id="period"></select>
+      <span class="period-note">지급한 달이 아니라 강의한 달 기준<br>(예: 12월 강의분을 1월에 지급 → 12월이 속한 기간)</span>
     </div>
   </header>
 
@@ -382,7 +384,8 @@
     {key:"2025-1", label:"2025년 상반기(1~6월)"},
     {key:"2025-2", label:"2025년 하반기(7~12월)"},
     {key:"2026-1", label:"2026년 상반기(1~6월)"},
-    {key:"2026-2", label:"2026년 하반기(7월~)"}
+    {key:"2026-2", label:"2026년 하반기(7~12월)"},
+    {key:"2027-1", label:"2027년 상반기(1월~)"}
   ];
 
   // 고용보험: 필요경비율(afterschool), 부담 상한액(근로자/사업주 각각)
@@ -394,7 +397,9 @@
     "2025-1": {expenseRate:0.165, cap:306360},
     "2025-2": {expenseRate:0.149, cap:306360},
     "2026-1": {expenseRate:0.149, cap:324580},
-    "2026-2": {expenseRate:0.193, cap:324580}
+    "2026-2": {expenseRate:0.193, cap:324580},
+    // 2027년 상한액은 아직 고시 전(공식 계산기에도 2027-1 상한 조건 없음). 고시되면 고칠 것 — 월보수액 약 4,057만 원 초과일 때만 영향
+    "2027-1": {expenseRate:0.193, cap:324580}
   };
   var EI_PREMIUM_RATE = 0.008;      // 2022.7.1.부터 1.6%를 근로자/사업주가 절반씩(0.8%) 부담
   var EI_FLOOR = 800000;            // 미만이면 고용보험 적용제외
@@ -410,7 +415,8 @@
     "2025-1": {deductionRateX10:165, jobRatePerMille:6, commuteRatePerMille:0.6, split:true},
     "2025-2": {deductionRateX10:149, jobRatePerMille:6, commuteRatePerMille:0.6, split:true},
     "2026-1": {deductionRateX10:149, jobRatePerMille:6, commuteRatePerMille:0.6, split:true},
-    "2026-2": {deductionRateX10:193, jobRatePerMille:6, commuteRatePerMille:0.6, split:true}
+    "2026-2": {deductionRateX10:193, jobRatePerMille:6, commuteRatePerMille:0.6, split:true},
+    "2027-1": {deductionRateX10:193, jobRatePerMille:6, commuteRatePerMille:0.6, split:true}
   };
 
   function roundDownToTen(n){ return n - (n % 10); }
@@ -554,7 +560,19 @@
     opt.value = p.key; opt.textContent = p.label;
     periodSelect.appendChild(opt);
   });
-  periodSelect.value = "2026-2";
+  // 기본값: 오늘(한국 시각)이 속한 기간. 아직 없는 기간이면 가장 최근 기간.
+  // 저장된 기간은 불러오지 않는다 — 해가 바뀌어도 예전 기간이 그대로 남아 잘못 계산되는 일을 막기 위해.
+  function defaultPeriodKey(){
+    var kst = new Date(Date.now() + 9 * 3600 * 1000);
+    var y = kst.getUTCFullYear(), half = kst.getUTCMonth() < 6 ? 1 : 2;
+    var todayKey = y * 10 + half, best = PERIODS[0].key;
+    PERIODS.forEach(function(p){
+      var parts = p.key.split("-");
+      if (parseInt(parts[0], 10) * 10 + parseInt(parts[1], 10) <= todayKey) best = p.key;
+    });
+    return best;
+  }
+  periodSelect.value = defaultPeriodKey();
 
   var STORAGE_KEY = "afterschool-insurance-calc-v1";
   var rowsBody = document.getElementById("rows");
@@ -581,7 +599,6 @@
       if (raw){
         var data = JSON.parse(raw);
         if (data && Array.isArray(data.rows) && data.rows.length){
-          if (EI[data.period]) periodSelect.value = data.period; // 없어진 기간 키(예: 예전 "2023")는 무시
           return data.rows;
         }
       }
